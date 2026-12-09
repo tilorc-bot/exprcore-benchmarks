@@ -16,6 +16,25 @@ sys.path.insert(0, str(SCRIPT.parent))
 
 from bench_construct import SIZES, STATEMENTS, UNITS  # noqa: E402
 
+QUICK = [
+    "Add(x, y, z)",
+    "x * y",
+    "NumberKind(3)",
+    "x + 1",
+    "a == b, 90 nodes deep",
+    "== of equal 1500-node trees built separately",
+    "dict of 1000 terms, per insert and lookup of a twin",
+    "sort 200 polynomial terms",
+    "sort 200 terms sharing a long prefix",
+    "sort 200 polynomial terms with rational coefficients",
+    "resident bytes per x * y, 200000 kept",
+]
+
+PROFILES = {
+    "full": ([label for label, _, _ in STATEMENTS + SIZES], 20),
+    "quick": (QUICK, 5),
+}
+
 
 def run(path, module, repeats, target, operation):
     env = dict(os.environ, PYTHONPATH=path)
@@ -63,7 +82,7 @@ def write_csv(path, args, versions, times, commits, started):
         writer.writerow([
             "operation", "unit", "version", "commit", "median", "min", "max",
             "baseline", "ratio_median", "ratio_min", "ratio_max",
-            "rounds", "repeats", "target_s", *run_columns,
+            "profile", "rounds", "repeats", "target_s", *run_columns,
         ])
         for operation, base_times in times[base].items():
             for label, _, _ in versions:
@@ -73,14 +92,18 @@ def write_csv(path, args, versions, times, commits, started):
                     operation, UNITS.get(operation, "ns"), label, commits.get(label, ""),
                     f"{statistics.median(values):.1f}", f"{min(values):.1f}", f"{max(values):.1f}",
                     base, f"{statistics.median(ratios):.4f}", f"{min(ratios):.4f}", f"{max(ratios):.4f}",
-                    args.rounds, args.repeats, args.target, *run_columns.values(),
+                    args.profile_name, args.rounds, args.repeats, args.target, *run_columns.values(),
                 ])
 
 
 def main():
     parser = argparse.ArgumentParser(description="Compare versions of the package with bench_construct.py.")
     parser.add_argument("versions", nargs="+", metavar="label=path[:module]")
-    parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument(
+        "--profile", choices=PROFILES, default="full",
+        help="full: every operation, 20 rounds; quick: the operations in QUICK, 5 rounds",
+    )
+    parser.add_argument("--rounds", type=int, help="override the profile's number of rounds")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--target", type=float, default=0.1, help="seconds per repeat")
     parser.add_argument(
@@ -97,6 +120,9 @@ def main():
     parser.add_argument("--image", default="", help="container image digest for the CSV")
     parser.add_argument("--rustc", default=rustc_version(), help="rustc version the core was built with, for the CSV")
     args = parser.parse_args()
+    profile_operations, profile_rounds = PROFILES[args.profile]
+    args.rounds = args.rounds or profile_rounds
+    args.profile_name = args.profile if not args.only else f"{args.profile}, only"
     started = datetime.datetime.now(datetime.UTC)
 
     versions = []
@@ -107,7 +133,7 @@ def main():
     labels = [label for label, _, _ in versions]
     commits = dict(text.split("=", 1) for text in args.commit)
 
-    operations = [label for label, _, _ in STATEMENTS + SIZES if not args.only or label in args.only]
+    operations = [label for label in profile_operations if not args.only or label in args.only]
 
     times = {label: {operation: [] for operation in operations} for label in labels}
     for round_number in range(args.rounds):
